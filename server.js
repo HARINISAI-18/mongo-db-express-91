@@ -1,109 +1,117 @@
 import "dotenv/config";
-import express from "express";
-import {MongoClient ,ObjectId} from "mongodb";
-
-const MONGO_URL = process.env.MONGO_URL;
-if (!MONGO_URL) {
+import express from 'express';
+import { MongoClient , ObjectId } from 'mongodb';
+const app=express();
+app.use(express.json());
+app.use(express.urlencoded({extended:true}));
+const url = process.env.MONGO_URL;
+if (!url) {
     throw new Error("MONGO_URL environment variable is required");
 }
-const dbName = "booksDB";
-
-const client = new MongoClient(MONGO_URL);
+const client = new MongoClient(url);
+const dbName="booksDB";
 let db;
-
-client.connect().then(() => {
+client.connect().then(()=> {
+    console.log("Connnected to MongoDB");
     db=client.db(dbName);
-    console.log(`Connected to database:${dbName}`);
-}).catch((err) => {
-    console.error("Error connecting to database:", err);
+}).catch(err=> {
+    console.log("Problem while connecting MongoDB",err);
 });
-
-const app = express();
-app.use(express.json());
-
-//CURD
-//create POST http://localhost:8080/api/v1/books
-//payload: { "title", "author", "Category", "price"}
-app.post("/api/v1/books",  (req, res) => {
-    const body = req.body;
-    db.collection("books").insertOne(body).then((result) => {
-        res.status(201).json({ message: "Book created successfully", data:{ _id: result.insertedId } });
-    }).catch((err) => {
-        console.error("Error creating book:", err);
-        res.status(500).json({ message: "Error creating book" });
+//CRUD
+//Create
+app.post("/api/v1/books",(req,res,next)=> {
+    const {title,author,category,publishedYear} = req.body;
+    db.collection("books").insertOne({title,author,category,publishedYear}).then((result)=> {
+        res.status(201).json({"message":"Book created successfully",data:{_id:result.insertedId, ...req.body}});
+    }).catch((err)=> {
+        console.log("Actual error:",err);
+        err.message="Failed to create book";
+        next(err);
     });
 });
-
-//Read GET http://localhost:8080/api/v1/books
-app.get("/api/v1/books", async (req, res) => {
-    const {category}=req.query;
-    const query=category?{category}:{}; //if category is present then filter by category else return all books
-    db.collection("books").find(query).toArray().then((result) => {
-        res.status(200).json({message:"Books fetched successfully","data":result});
-    }).catch((err) => {
-        err.message="Problem in fetching books";
-        throw error;
+//read
+app.get("/api/v1/books/:id",(req,res,next)=> {
+    const {id} = req.params;
+    if(!ObjectId.isValid(id)) {
+        res.status(400).json({message:"Invalid book ID"});
+    }else {
+        db.collection("books").findOne({_id:new ObjectId(id)}).then((book)=> {
+            if(!book) {
+                res.status(404).json({message:"Books not found"});
+            }else {
+                res.status(200).json({message:"All books fetched successfuly", data:book});
+            }
+        })
+        .catch((err)=> {
+            err.message="Books fetching failed";
+            next(err);
+        });
+    }
+});
+app.get("/api/v1/books",(req,res,next)=> {
+    const {category} = req.query;
+    const query=category?{category}:{};
+    db.collection("books").find(query).toArray().then((books)=> {
+        res.status(200).json({message:"All books fetched successfully",data:books});
+    })
+    .catch((err)=> {
+        err.message="Failed to fetch books";
+        next(err);
     });
 });
+//update
+app.put("/api/v1/books/:id",(req,res,next)=> {
+    const {id} = req.params;
+    const {title,author,category,publishedYear} = req.body;
+    if(!ObjectId.isValid(id)) {
+        res.status(400).json({message:"Invalid book ID"});
+    } else {
+        db.collection("books").updateOne(
+            {_id:new ObjectId(id)},{$set:{title,author,category,publishedYear}}
+        ).then((result)=> {
+            if(result.matchedCount===0) {
+                res.status(404).json({message:"Books not found"});
+            } else {
+                res.status(200).json({message:"Book updated successfully"});
+            }
+        })
+        .catch((err)=> {
+            err.message="Failed to update the book";
+            next(err);
+        });
+    }
+});
+//delete
 
-//get a book by id
-app.get("/api/v1/books/:id", (req, res) => {
-    const {id}=req.params;
-    db.collection("books").findOne({_id:new ObjectId(id)}).then((result) => {
+app.delete("/api/v1/books/:id",(req,res,next)=> {
+    const {id} = req.params;
 
-        if(result.matchedCount===0){
-            res.status(404).json({"message":"book not found"});
-        }else{
-            res.status(200).json({"message":"Book fetched successfully","data":result});
-        }
-    }).catch((err) => {
-        err.message="Problem in fetching book details";
-        throw error;
-    });
-} );
-
-//update the book by id
-app.put("/api/v1/books/:id", (req,res)=>{
-    const {id}=req.params;
-    const updateData=req.body;
-    db.collection("books").updateOne({_id:new ObjectId(id)},{$set:updateData}).then((result)=>{
-        if(result.matchedCount===0){
-            res.status(404).json({"message":"book not found"});
-        }else{
-            res.status(200).json({"message":"Book updated successfully"});
-        }
-    }).catch((err)=>{
-        err.message="Problem in updating book details";
-        throw error;
-    });
-})
-
-//delete the book by id
-app.delete("/api/v1/books/:id",(req,res)=>{
-    const {id}=req.params;
-    db.collection("books").deleteOne({_id:new ObjectId(id)}).then((result)=>{
-        if(result.deletedCount===0){
-            res.status(404).json({"message":"book not found"});
-        }else{
-            res.status(200).json({"message":"Book deleted successfully"});
-        }
-    }).catch((err)=>{
-        err.message="Problem in deleting book details";
-        throw error;
-    });
+    if(!ObjectId.isValid(id)) {
+        res.status(400).json({message:"Invalid book ID"});
+    } else {
+        db.collection("books").deleteOne({_id:new ObjectId(id)}).then((result)=> {
+            if(result.deletedCount===0) {
+                res.status(404).json({message:"Books not found"});
+            } else {
+                res.status(200).json({message:"Books deleted successfully"});
+            }
+        })
+        .catch((err)=> {
+            err.message="Failed to delete book";
+            next(err);
+        });
+    }
 });
 
-//Error handling middleware
-app.use((err, req, res, next) => {
-    err.message = err.message || "Internal Server Error";
-    res.status(500).json({ message: err.message });
+app.use((req,res)=> {
+    res.status(404).json({message:"Routes not found"});
 });
-
-//404 handler middleware
-app.use((req, res, next) => {
-    res.status(404).json({ message: "Route not found" });
+app.use((err,req,res,next)=> {
+    const status = err.statusCode || 500;
+    const message=err.message||"Internal server error";
+    res.status(status).json({message});
 });
-
-app.listen(8080, () => {
-    console.log("Server is running on port http://localhost:8080");
+const PORT=8080;
+app.listen(PORT,()=> {
+    console.log(`Server running at http://localhost:${PORT}`);
 });
